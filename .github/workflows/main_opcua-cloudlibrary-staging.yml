@@ -23,7 +23,7 @@ jobs:
       - name: Set up .NET Core
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: '10.x'
+          dotnet-version: '11.x'
 
       # Build/publish the web project only. Pointing at the solution would drag in the
       # docker-compose project, the test projects and the other tools, and `dotnet publish`

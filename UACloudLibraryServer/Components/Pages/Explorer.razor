@@ -27,26 +27,19 @@
  * http://opcfoundation.org/License/MIT/1.00/
  * ======================================================================*/ *@
 
-@using System.Net
-@using System.Net.Http
-@using System.Net.Http.Headers
-@using System.Net.Http.Json
-@using System.Text.Json
-@using System.Web
+@using System.Security.Claims
 @using Microsoft.AspNetCore.Components
 @using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.AspNetCore.Components.Web;
-@using Microsoft.AspNetCore.Http
-@using Microsoft.AspNetCore.Identity
 @using Microsoft.EntityFrameworkCore
 @using Microsoft.JSInterop
 @using Opc.Ua.Cloud.Library.Models
-@using System.Security.Claims
 
 @inject IJSRuntime JS
 @inject CloudLibDataProvider DataProvider
 @inject NavigationManager NavigationManager
 @inject AuthenticationStateProvider AuthStateProvider
+@implements IDisposable
 
 @if (Loading)
 {
@@ -625,6 +618,7 @@
 
     protected override async Task OnInitializedAsync()
     {
+        AuthStateProvider.AuthenticationStateChanged += OnAuthenticationStateChanged;
         var state = await AuthStateProvider.GetAuthenticationStateAsync().ConfigureAwait(false);
 
         UserId = state.User;
@@ -632,6 +626,56 @@
         RestoreStateFromUrl();
 
         await FetchData().ConfigureAwait(false);
+    }
+
+    private void OnAuthenticationStateChanged(Task<AuthenticationState> stateTask)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                await ApplyAuthenticationStateAsync(stateTask);
+            }
+            catch (Exception ex)
+            {
+                await DispatchExceptionAsync(ex);
+            }
+        });
+    }
+
+    // Drops what the previous user could see before listing the nodesets of the user now signed in.
+    private async Task ApplyAuthenticationStateAsync(Task<AuthenticationState> stateTask)
+    {
+        ClaimsPrincipal user = new(new ClaimsIdentity());
+        try
+        {
+            user = (await stateTask).User;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Reading the changed authentication state failed: {ex.Message}");
+        }
+
+        if (string.Equals(user.Identity?.Name, UserId?.Identity?.Name, StringComparison.Ordinal))
+        {
+            UserId = user;
+            return;
+        }
+
+        UserId = user;
+        Result = new();
+        SelectedItem = null;
+        CurrentItem = null;
+        CloseDeleteConfirmation();
+        Close();
+        CurrentPage = 1;
+
+        await FetchData();
+    }
+
+    public void Dispose()
+    {
+        AuthStateProvider.AuthenticationStateChanged -= OnAuthenticationStateChanged;
     }
 
     private void RestoreStateFromUrl()
@@ -691,7 +735,14 @@
     {
         var fileName = $"{item.Title}.NodeSet2.xml";
         var fileURL = $@"/infomodel/download/{item.NodeSet.Identifier}?nodesetXMLOnly=true";
-        await JS.InvokeVoidAsync("triggerFileDownload", fileName, fileURL).ConfigureAwait(false);
+        try
+        {
+            await JS.InvokeVoidAsync("triggerFileDownload", fileName, fileURL).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            Console.WriteLine($"Starting the nodeset download failed: {ex.Message}");
+        }
     }
 
     private void ViewFileFromURL(NamespaceMetaDataModel item)

@@ -33,31 +33,34 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using Opc.Ua.Export;
 using Opc.Ua.Server;
 
 namespace Opc.Ua.Cloud.Library
 {
-    public class NodesetFileNodeManager : CustomNodeManager2
+    public class NodesetFileNodeManager : AsyncCustomNodeManager
     {
         public NodesetFileNodeManager(IServerInternal server, ApplicationConfiguration configuration)
         : base(server, configuration)
         {
-            SystemContext.NodeIdFactory = this;
-
             NamespaceUris = new List<string>();
         }
 
-        public override void CreateAddressSpace(IDictionary<NodeId, IList<IReference>> externalReferences)
+        public override ValueTask CreateAddressSpaceAsync(IDictionary<NodeId, IList<IReference>> externalReferences, CancellationToken cancellationToken = default)
         {
-            IList<IReference> objectsFolderReferences = null;
-            if (!externalReferences.TryGetValue(ObjectIds.ObjectsFolder, out objectsFolderReferences))
+            if (!externalReferences.ContainsKey(ObjectIds.ObjectsFolder))
             {
-                externalReferences[ObjectIds.ObjectsFolder] = objectsFolderReferences = new List<IReference>();
+                externalReferences[ObjectIds.ObjectsFolder] = new List<IReference>();
             }
+
+            return ValueTask.CompletedTask;
         }
 
-        public void AddNamespace(string nodesetXml)
+        // Not safe for concurrent calls: a nodeset must be loaded by one caller at a time, before
+        // clients connect. UAClient does both under its session lock.
+        public async Task AddNamespaceAsync(string nodesetXml)
         {
             if (!string.IsNullOrEmpty(nodesetXml))
             {
@@ -74,16 +77,13 @@ namespace Opc.Ua.Cloud.Library
                         {
                             if (!existingNamespaceUris.Contains(ns))
                             {
-                                lock (Lock)
-                                {
-                                    existingNamespaceUris.Add(ns);
+                                existingNamespaceUris.Add(ns);
 
-                                    // update the table used by this NodeManager
-                                    SetNamespaces(existingNamespaceUris.ToArray());
+                                // update the table used by this NodeManager
+                                SetNamespaces(existingNamespaceUris.ToArray());
 
-                                    // register the new URI with the MasterNodeManager
-                                    Server.NodeManager.RegisterNamespaceManager(ns, this);
-                                }
+                                // register the new URI with the MasterNodeManager
+                                await Server.NodeManager.RegisterNamespaceManagerAsync(ns, this).ConfigureAwait(false);
                             }
                         }
                     }
@@ -91,7 +91,7 @@ namespace Opc.Ua.Cloud.Library
             }
         }
 
-        public void AddNodesAndValues(string nodesetXml, string values)
+        public async Task AddNodesAndValuesAsync(string nodesetXml, string values)
         {
             if (!string.IsNullOrEmpty(nodesetXml))
             {
@@ -116,7 +116,7 @@ namespace Opc.Ua.Cloud.Library
                                 variable.UserAccessLevel |= AccessLevels.CurrentWrite;
                             }
 
-                            AddPredefinedNode(SystemContext, predefinedNodes[i]);
+                            await AddPredefinedNodeAsync(SystemContext, predefinedNodes[i], PredefinedNodeRegistration.TopLevel).ConfigureAwait(false);
                         }
                         catch (Exception ex)
                         {
@@ -130,7 +130,7 @@ namespace Opc.Ua.Cloud.Library
                     AddMissingForwardReferences(SystemContext, predefinedNodes, Find);
 
                     // add references for our top-level nodes to the objects folder
-                    Server.NodeManager.GetManagerHandle(ObjectIds.ObjectsFolder, out INodeManager objectsFolderNodeManager);
+                    (_, IAsyncNodeManager objectsFolderNodeManager) = await Server.NodeManager.GetManagerHandleAsync(ObjectIds.ObjectsFolder).ConfigureAwait(false);
                     string namespaceUri = nodeSet.NamespaceUris[0];
 
                     // A reference type may be written as an alias ("Organizes", or any name the file
@@ -169,7 +169,7 @@ namespace Opc.Ua.Cloud.Library
                                         { ObjectIds.ObjectsFolder, references }
                                     };
 
-                                    objectsFolderNodeManager.AddReferences(dictionary);
+                                    await objectsFolderNodeManager.AddReferencesAsync(dictionary).ConfigureAwait(false);
                                 }
                             }
                         }

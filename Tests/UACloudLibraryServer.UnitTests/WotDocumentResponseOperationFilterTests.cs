@@ -25,7 +25,7 @@ namespace UACloudLibraryServer.UnitTests
                 Responses = new OpenApiResponses {
                     ["200"] = new OpenApiResponse {
                         Description = "Metadata",
-                        Content = new Dictionary<string, OpenApiMediaType> {
+                        Content = new Dictionary<string, IOpenApiMediaType> {
                             ["application/json"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.Object } }
                         }
                     }
@@ -43,7 +43,7 @@ namespace UACloudLibraryServer.UnitTests
 
             new WotDocumentResponseOperationFilter().Apply(operation, Context(download, repository, document));
 
-            IDictionary<string, OpenApiMediaType> content = ((OpenApiResponse)operation.Responses["200"]).Content;
+            IDictionary<string, IOpenApiMediaType> content = ((OpenApiResponse)operation.Responses["200"]).Content;
             Assert.Contains("application/json", content.Keys);
 
             OpenApiSchemaReference thingModel = Assert.IsType<OpenApiSchemaReference>(content[WotMediaTypes.ThingModel].Schema);

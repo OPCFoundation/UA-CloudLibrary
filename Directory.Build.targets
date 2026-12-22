@@ -89,7 +89,7 @@
         </ProjectNotInSolution>
 
         <!--Reference the latest version of the package (why not * ? > see https://github.com/NuGet/Home/issues/7328-->
-        <PackageReference  Include="@(ProjectNotInSolution -> '%(ProjectName)' )" Version="[*,9999.0]"/>
+        <PackageReference  Include="@(ProjectNotInSolution -> '%(ProjectName)' )" VersionOverride="[*,9999.0]"/>
 
         <!-- Remove the project references that are now referenced as packages -->
         <ProjectReference Remove="@(ProjectNotInSolution -> '%(OriginalIdentity)' )"/>

@@ -1101,6 +1101,65 @@
         }
     }
 
+    private void OnAuthenticationStateChanged(Task<AuthenticationState> stateTask)
+    {
+        _ = InvokeAsync(async () =>
+        {
+            try
+            {
+                await ApplyAuthenticationStateAsync(stateTask);
+            }
+            catch (Exception ex)
+            {
+                await DispatchExceptionAsync(ex);
+            }
+        });
+    }
+
+    // Drops the previous user's value sets before loading those of the user now signed in.
+    private async Task ApplyAuthenticationStateAsync(Task<AuthenticationState> stateTask)
+    {
+        string userId = null;
+        try
+        {
+            var state = await stateTask;
+            userId = state?.User?.Identity?.IsAuthenticated == true ? state.User.Identity.Name : null;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Reading the changed authentication state failed: {ex.Message}");
+        }
+
+        if (string.Equals(userId, _valueSetUserId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        CancelInlineEdit();
+        _valueSetUserId = userId;
+        _valueSetsLoaded = false;
+        ValueSets = new List<NodesetValueSet>();
+        ActiveValueSetId = string.Empty;
+        ActiveValueSetEntries = new Dictionary<string, string>(StringComparer.Ordinal);
+        ValueSetStatus = string.Empty;
+
+        // Before the first interactive render, OnAfterRenderAsync does the loading.
+        if (_isInteractive)
+        {
+            if (CanUseValueSets)
+            {
+                await LoadValueSetsAsync().ConfigureAwait(false);
+            }
+
+            if (SelectedNode != null)
+            {
+                await SelectedNodeChanged(SelectedNode).ConfigureAwait(false);
+            }
+        }
+
+        await InvokeAsync(StateHasChanged).ConfigureAwait(false);
+    }
+
     private async Task LoadValueSetsAsync()
     {
         try
@@ -1270,6 +1329,21 @@
         }
     }
 
+    // Asks the user to confirm in the browser. A dialog that fails, times out or loses its connection
+    // counts as not confirmed, so the action is never carried out without an answer.
+    private async Task<bool> ConfirmAsync(string message)
+    {
+        try
+        {
+            return await JSRuntime.InvokeAsync<bool>("confirm", message).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            ValueSetStatus = "The confirmation was not answered, so nothing was changed. Try again.";
+            return false;
+        }
+    }
+
     private async Task DeleteActiveValueSet()
     {
         if (ActiveValueSet == null)
@@ -1279,7 +1353,7 @@
 
         // Capture the target before the confirmation is awaited, so the confirmed set is the one deleted.
         Guid deletedId = ActiveValueSet.Id;
-        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"Delete value set '{ActiveValueSet?.Name}' and all its node values?").ConfigureAwait(false);
+        bool confirmed = await ConfirmAsync($"Delete value set '{ActiveValueSet?.Name}' and all its node values?").ConfigureAwait(false);
         if (!confirmed)
         {
             return;
@@ -1327,7 +1401,7 @@
         bool publish = !ActiveValueSet.IsPublished;
         if (publish)
         {
-            bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"Publish value set '{ActiveValueSet.Name}'? Anyone will be able to read it through the DPP API as passport {publishId}.").ConfigureAwait(false);
+            bool confirmed = await ConfirmAsync($"Publish value set '{ActiveValueSet.Name}'? Anyone will be able to read it through the DPP API as passport {publishId}.").ConfigureAwait(false);
             if (!confirmed)
             {
                 return;
@@ -2029,6 +2103,8 @@
 
     protected override async Task OnInitializedAsync()
     {
+        AuthStateProvider.AuthenticationStateChanged += OnAuthenticationStateChanged;
+
         // Resolve the signed-in user before the first render so the value set controls are not
         // shown as 'sign in required' while the root is still being expanded.
         await ResolveValueSetUserAsync().ConfigureAwait(false);
@@ -2958,6 +3034,7 @@
 
     public void Dispose()
     {
+        AuthStateProvider.AuthenticationStateChanged -= OnAuthenticationStateChanged;
         _searchCts?.Cancel();
         _searchCts?.Dispose();
         _searchCts = null;

@@ -63,7 +63,7 @@ namespace Opc.Ua.Cloud.Library.Swagger
                 operation.Responses[SuccessStatusCode] = response;
             }
 
-            response.Content ??= new Dictionary<string, OpenApiMediaType>(StringComparer.Ordinal);
+            response.Content ??= new Dictionary<string, IOpenApiMediaType>(StringComparer.Ordinal);
             response.Content[WotMediaTypes.ThingModel] = new OpenApiMediaType {
                 Schema = Reference(context, ThingModelSchemaId,
                     "W3C Web of Things Thing Model (https://www.w3.org/TR/wot-thing-description11/#thing-model) generated "

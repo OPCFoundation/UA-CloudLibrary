@@ -28,7 +28,6 @@
  * ======================================================================*/
 
 using System;
-using System.Collections.Generic;
 using Opc.Ua.Configuration;
 using Opc.Ua.Server;
 
@@ -51,16 +50,8 @@ namespace Opc.Ua.Cloud.Library
             string[] baseAddresses = _app.ApplicationConfiguration.ServerConfiguration.BaseAddresses.ToArray();
             baseAddresses[0] = "opc.tcp://localhost:" + port;
             _app.ApplicationConfiguration.ServerConfiguration.BaseAddresses = baseAddresses;
-        }
 
-        protected override MasterNodeManager CreateMasterNodeManager(IServerInternal server, ApplicationConfiguration configuration)
-        {
-            List<INodeManager> nodeManagers = new()
-            {
-                new NodesetFileNodeManager(server, configuration)
-            };
-
-            return new MasterNodeManager(server, configuration, null, nodeManagers.ToArray());
+            AddNodeManager(new NodesetFileNodeManagerFactory());
         }
     }
 }

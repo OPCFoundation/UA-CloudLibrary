@@ -19,7 +19,7 @@ jobs:
       - name: ⚙ dotnet
         uses: actions/setup-dotnet@v1
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: '11.0.x'
       - name: ✓ ensure format UA-CloudLibrary Server
         working-directory: UACloudLibraryServer
         run: dotnet format --verify-no-changes -v:diag --exclude ~/.nuget
@@ -57,7 +57,7 @@ jobs:
     - name: ⚙ dotnet
       uses: actions/setup-dotnet@v1
       with:
-        dotnet-version: '10.0.x'
+        dotnet-version: '11.0.x'
     - name: Restore dependencies BlobToPGTable
       working-directory: BlobToPGTable
       run: dotnet restore
@@ -91,7 +91,7 @@ jobs:
       env:
         ServiceUsername: "admin"
       # The repo-root global.json opts into the Microsoft.Testing.Platform test runner
-      # (required for xunit.v3 on the .NET 10 SDK). The VSTest-only "-l:console" logger
+      # (required for xunit.v3 since the .NET 10 SDK). The VSTest-only "-l:console" logger
       # argument is not supported by that runner, so it is not passed here.
       run: dotnet test --solution UA-CloudLibrary.sln --no-build --configuration Release --verbosity normal
     - name: List databases after test run

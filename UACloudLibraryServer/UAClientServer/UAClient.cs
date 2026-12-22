@@ -156,6 +156,7 @@ namespace Opc.Ua.Cloud.Library
                         // The handler created a replacement session; move the keepalive to it.
                         _session.KeepAlive -= OnKeepAlive;
                         reconnected.KeepAlive += OnKeepAlive;
+                        ReleaseTypeCache(_session);
                         _session = reconnected;
                     }
 
@@ -185,6 +186,8 @@ namespace Opc.Ua.Cloud.Library
                     session = _session;
                     session.KeepAlive -= OnKeepAlive;
                 }
+
+                ReleaseTypeCache(session);
 
                 try
                 {
@@ -539,8 +542,8 @@ namespace Opc.Ua.Cloud.Library
                         continue;
                     }
 
-                    nodeManager.AddNamespace(nodesetXml.Blob);
-                    nodeManager.AddNodesAndValues(nodesetXml.Blob, nodesetXml.Values);
+                    await nodeManager.AddNamespaceAsync(nodesetXml.Blob).ConfigureAwait(false);
+                    await nodeManager.AddNodesAndValuesAsync(nodesetXml.Blob, nodesetXml.Values).ConfigureAwait(false);
 
                     LoadedNamespaces[nodeManager.NamespaceUris.Last()] = new Tuple<string, string>(requiredModel.Version, dependentNodeset.Version);
                 }
@@ -708,8 +711,19 @@ namespace Opc.Ua.Cloud.Library
             public SemaphoreSlim Gate { get; } = new(1, 1);
         }
 
-        // Keyed weakly by session so a closed session's type system is collected with it.
+        // Keyed weakly by session, but the garbage collector alone does not free an entry: the type
+        // system owns a node cache whose Meter .NET keeps in a static list until it is disposed.
+        // Whoever closes or replaces a session must therefore call ReleaseTypeCache.
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Opc.Ua.Client.ISession, SessionTypeCache> _typeCaches = new();
+
+        private static void ReleaseTypeCache(Opc.Ua.Client.ISession session)
+        {
+            if (_typeCaches.TryGetValue(session, out SessionTypeCache cache))
+            {
+                _typeCaches.Remove(session);
+                cache.TypeSystem.Dispose();
+            }
+        }
 
         private static async Task EnsureComplexTypeLoadedAsync(Opc.Ua.Client.ISession session, ExpandedNodeId dataType)
         {
@@ -1187,7 +1201,7 @@ namespace Opc.Ua.Cloud.Library
                             maxRetry--;
                         }
 
-                        NodesetFileNodeManager nodeManager = (NodesetFileNodeManager)_server.CurrentInstance.NodeManager.NodeManagers[2];
+                        NodesetFileNodeManager nodeManager = _server.CurrentInstance.NodeManager.AsyncNodeManagers.OfType<NodesetFileNodeManager>().Single();
 
                         // first load dependencies
                         await LoadDependentNodesetsRecursiveAsync(userId, nodesetIdentifier, nodeManager, allNodesets).ConfigureAwait(false);
@@ -1197,8 +1211,8 @@ namespace Opc.Ua.Cloud.Library
                         if (nodesetXml != null)
                         {
 
-                            nodeManager.AddNamespace(nodesetXml.Blob);
-                            nodeManager.AddNodesAndValues(nodesetXml.Blob, nodesetXml.Values);
+                            await nodeManager.AddNamespaceAsync(nodesetXml.Blob).ConfigureAwait(false);
+                            await nodeManager.AddNodesAndValuesAsync(nodesetXml.Blob, nodesetXml.Values).ConfigureAwait(false);
 
                             if (!LoadedNamespaces.ContainsKey(nodeManager.NamespaceUris.Last()))
                             {
@@ -1487,7 +1501,10 @@ namespace Opc.Ua.Cloud.Library
 
             try
             {
-                await server.StopAsync().ConfigureAwait(false);
+                using (server)
+                {
+                    await server.StopAsync().ConfigureAwait(false);
+                }
             }
             catch (Exception ex)
             {
