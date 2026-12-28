@@ -94,6 +94,64 @@ namespace CloudLibClient.Tests
             }
         }
 
+        [Fact]
+        public async Task MultipartValuesContainNoUnusedBufferCapacity()
+        {
+            using HttpClient httpClient = _factory.CreateAuthorizedClient();
+            UANameSpace nameSpace = CreateNamespace($"http://cloudlibtests/multipart-values/{Guid.NewGuid():N}/");
+            const string valuesJson = "{\"ns=1;i=1001\":\"small value with Unicode: 漢字\"}";
+            bool uploaded = false;
+            string identifier;
+            using (IServiceScope scope = _factory.Services.CreateScope())
+            {
+                identifier = scope.ServiceProvider.GetRequiredService<CloudLibDataProvider>()
+                    .GetIdentifier(JsonConvert.DeserializeObject<Opc.Ua.Cloud.Library.Models.UANameSpace>(
+                        JsonConvert.SerializeObject(nameSpace)));
+            }
+            try
+            {
+                using MultipartFormDataContent content = new();
+                using ByteArrayContent nodeset = new(Encoding.UTF8.GetBytes(nameSpace.Nodeset.NodesetXml));
+                nodeset.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/xml");
+                content.Add(nodeset, "nodesetFile", "fixture.NodeSet2.xml");
+                using ByteArrayContent values = new(Encoding.UTF8.GetBytes(valuesJson));
+                values.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("text/json");
+                content.Add(values, "values", "fixture-values.json");
+                content.Add(new StringContent("false"), "overwrite");
+                content.Add(new StringContent(nameSpace.Title), "nodesettitle");
+                content.Add(new StringContent("MIT"), "license");
+                content.Add(new StringContent("Synthetic regression fixture"), "copyright");
+                content.Add(new StringContent("Multipart values length regression"), "description");
+                using HttpRequestMessage request = new(HttpMethod.Post, "Upload/UploadNodeset");
+                request.Headers.Add("X-Requested-With", "XMLHttpRequest");
+                request.Content = content;
+                using HttpResponseMessage response = await httpClient.SendAsync(
+                    request, TestContext.Current.CancellationToken).ConfigureAwait(true);
+                string body = await response.Content.ReadAsStringAsync(
+                    TestContext.Current.CancellationToken).ConfigureAwait(true);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                using var status = System.Text.Json.JsonDocument.Parse(body);
+                Assert.True(status.RootElement.GetProperty("succeeded").GetBoolean(), body);
+                uploaded = true;
+                string stored = await GetStoredValuesAsync(identifier).ConfigureAwait(true);
+                Assert.Equal(valuesJson, stored);
+                Assert.DoesNotContain('\0', stored);
+            }
+            finally
+            {
+                // Failed/partial uploads stay in the disposable fixture DB for diagnosis.
+                // Only remove an accepted upload with this test's unique GUID model URI.
+                if (uploaded)
+                {
+                    using HttpResponseMessage deleted = await httpClient.DeleteAsync(
+                        new Uri($"infomodel/delete/{identifier}", UriKind.Relative),
+                        TestContext.Current.CancellationToken).ConfigureAwait(true);
+                    Assert.True(deleted.StatusCode == HttpStatusCode.OK ||
+                        deleted.StatusCode == HttpStatusCode.NotFound);
+                }
+            }
+        }
+
         // Adds a values property to a serialized namespace without re-formatting the values.
         private static string WithValues(string namespaceJson, string valuesJson)
         {
