@@ -104,7 +104,7 @@ namespace UANodesetWebViewer.Controllers
                 using (MemoryStream stream = new())
                 {
                     await nodesetFile.CopyToAsync(stream).ConfigureAwait(false);
-                    nameSpace.Nodeset.NodesetXml = Encoding.UTF8.GetString(stream.GetBuffer());
+                    nameSpace.Nodeset.NodesetXml = Encoding.UTF8.GetString(stream.ToArray());
                 }
 
                 string valuesContent = string.Empty;
@@ -116,7 +116,7 @@ namespace UANodesetWebViewer.Controllers
                     using (MemoryStream stream = new())
                     {
                         await values.CopyToAsync(stream).ConfigureAwait(false);
-                        valuesContent = Encoding.UTF8.GetString(stream.GetBuffer());
+                        valuesContent = Encoding.UTF8.GetString(stream.ToArray());
                     }
                 }
 
